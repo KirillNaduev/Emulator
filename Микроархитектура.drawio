@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="Electron" compressed="false">
+  <diagram id="architecture" name="Микроархитектура">
+    <mxGraphModel grid="0" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1320" pageHeight="330" background="#FFFFFF" adaptiveColors="none" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="ram" value="&lt;div style=&quot;font-size:28px;margin-bottom:5px;&quot;&gt;&lt;b&gt;Общее ОЗУ&lt;/b&gt;&lt;/div&gt;&lt;div&gt;2048 слов · код и данные&lt;/div&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=3;fontColor=#000000;fontFamily=Arial;fontSize=23;" vertex="1" parent="1">
+          <mxGeometry x="30" y="18" width="385" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="control" value="&lt;div style=&quot;font-size:28px;margin-bottom:5px;&quot;&gt;&lt;b&gt;Блок управления&lt;/b&gt;&lt;/div&gt;&lt;div&gt;PC, IR, декодер&lt;/div&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=3;fontColor=#000000;fontFamily=Arial;fontSize=23;" vertex="1" parent="1">
+          <mxGeometry x="468" y="18" width="384" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="stack" value="&lt;div style=&quot;font-size:28px;margin-bottom:5px;&quot;&gt;&lt;b&gt;Регистровый стек&lt;/b&gt;&lt;/div&gt;&lt;div&gt;16 слов, указатель SP&lt;/div&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=3;fontColor=#000000;fontFamily=Arial;fontSize=23;" vertex="1" parent="1">
+          <mxGeometry x="907" y="18" width="383" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="input" value="&lt;div style=&quot;font-size:28px;margin-bottom:5px;&quot;&gt;&lt;b&gt;Ввод программы&lt;/b&gt;&lt;/div&gt;&lt;div&gt;ассемблер и загрузка&lt;/div&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=3;fontColor=#000000;fontFamily=Arial;fontSize=23;" vertex="1" parent="1">
+          <mxGeometry x="30" y="205" width="385" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="alu" value="&lt;div style=&quot;font-size:28px;margin-bottom:5px;&quot;&gt;&lt;b&gt;АЛУ&lt;/b&gt;&lt;/div&gt;&lt;div&gt;арифметика, C и Z&lt;/div&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=3;fontColor=#000000;fontFamily=Arial;fontSize=23;" vertex="1" parent="1">
+          <mxGeometry x="468" y="205" width="384" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="counter" value="&lt;div style=&quot;font-size:28px;margin-bottom:5px;&quot;&gt;&lt;b&gt;Счётчик цикла&lt;/b&gt;&lt;/div&gt;&lt;div&gt;CNT · 16 бит&lt;/div&gt;" style="rounded=1;absoluteArcSize=1;arcSize=24;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=3;fontColor=#000000;fontFamily=Arial;fontSize=23;" vertex="1" parent="1">
+          <mxGeometry x="907" y="205" width="383" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="ram-control" style="endArrow=block;endFill=1;endSize=9;strokeColor=#000000;strokeWidth=4;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="ram" target="control">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="control-stack" style="endArrow=block;endFill=1;endSize=9;strokeColor=#000000;strokeWidth=4;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="control" target="stack">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="input-ram" style="endArrow=block;endFill=1;endSize=9;strokeColor=#000000;strokeWidth=4;exitX=0.5;exitY=0;entryX=0.5;entryY=1;" edge="1" parent="1" source="input" target="ram">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="control-alu" style="endArrow=block;endFill=1;endSize=9;strokeColor=#000000;strokeWidth=4;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="control" target="alu">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="stack-counter" style="endArrow=block;endFill=1;endSize=9;strokeColor=#000000;strokeWidth=4;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="stack" target="counter">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
