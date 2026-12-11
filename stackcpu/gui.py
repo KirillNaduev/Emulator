@@ -3,9 +3,9 @@
 import tkinter as tk
 from tkinter import font, ttk
 
-from .assembler import AssemblyError, assemble
+from .assembler import AssemblyError, InitialDataError, ListingRow, assemble
 from .cpu import Machine, MachineError
-from .examples import EXAMPLES, combine_words, example_source, result_words
+from .examples import EXAMPLES, combine_words, example_draft, result_words
 from .isa import Instruction, STACK_SIZE
 
 BACKGROUND = "#edf2f4"
@@ -14,16 +14,22 @@ MUTED = "#49616d"
 ACCENT = "#12586b"
 SURFACE = "#ffffff"
 MONO = "Consolas"
+RUN_SPEEDS = {"1 команда/с": (1, 1000), "10 команд/с": (1, 100), "Быстро": (10, 25)}
+DEFAULT_RUN_LIMIT = 10_000
+MAX_RUN_LIMIT = 1_000_000
 
 
 class EmulatorWindow:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.machine: Machine | None = None
-        self.loaded_source = ""
+        self.loaded_draft = ("", "")
         self.scheduled: str | None = None
-        self.remaining = 0
+        self.run_start_step = 0
+        self.run_limit = DEFAULT_RUN_LIMIT
+        self.run_batch_size, self.run_delay = RUN_SPEEDS["Быстро"]
         self.last_changed: int | None = None
+        self.listing_rows: dict[int, ListingRow] = {}
 
         root.title("Стековый процессор · Вариант 8")
         root.geometry("1180x800")
@@ -53,7 +59,7 @@ class EmulatorWindow:
         ttk.Label(frame, text="Стековый процессор", style="Title.TLabel").grid(row=0, sticky="w")
         toolbar = ttk.Frame(frame, padding=(0, 9, 0, 11))
         toolbar.grid(row=1, sticky="ew")
-        toolbar.columnconfigure(8, weight=1)
+        toolbar.columnconfigure(6, weight=1)
         self.example = ttk.Combobox(toolbar, state="readonly", values=tuple(EXAMPLES), width=27)
         self.example.current(0)
         self.example.grid(row=0, column=0, padx=(0, 5))
@@ -67,9 +73,17 @@ class EmulatorWindow:
         self.run_button.grid(row=0, column=4, padx=3)
         self.reset_button = ttk.Button(toolbar, text="Сброс", command=self._reset)
         self.reset_button.grid(row=0, column=5, padx=3)
-        ttk.Label(toolbar, text="Вариант 8 · 16 бит · 2048 слов ОЗУ", style="Note.TLabel").grid(
-            row=0, column=8, sticky="e"
-        )
+        settings = ttk.Frame(toolbar)
+        settings.grid(row=1, column=0, columnspan=7, sticky="ew", pady=(8, 0))
+        ttk.Label(settings, text="Скорость").pack(side="left", padx=(0, 6))
+        self.speed = ttk.Combobox(settings, state="readonly", values=tuple(RUN_SPEEDS), width=15)
+        self.speed.set("Быстро")
+        self.speed.pack(side="left")
+        ttk.Label(settings, text="Лимит команд на запуск").pack(side="left", padx=(14, 6))
+        self.limit = ttk.Entry(settings, width=9)
+        self.limit.insert(0, str(DEFAULT_RUN_LIMIT))
+        self.limit.pack(side="left")
+        ttk.Label(settings, text="Вариант 8 · 16 бит · 2048 слов ОЗУ", style="Note.TLabel").pack(side="right")
 
         pane = ttk.Panedwindow(frame, orient="horizontal")
         pane.grid(row=2, sticky="nsew")
@@ -79,25 +93,22 @@ class EmulatorWindow:
         pane.add(right, weight=6)
         left.columnconfigure(0, weight=1)
         left.rowconfigure(1, weight=3)
-        left.rowconfigure(3, weight=2)
-        ttk.Label(left, text="Ассемблер", style="Section.TLabel").grid(row=0, sticky="w", pady=(0, 4))
-        editor_frame = ttk.Frame(left)
-        editor_frame.grid(row=1, sticky="nsew")
-        self.editor = tk.Text(editor_frame, wrap="none", undo=True, width=41, height=13,
-                              background=SURFACE, foreground=INK, insertbackground=INK,
-                              font=(MONO, 10), padx=8, pady=5, relief="flat")
-        self.editor.tag_configure("executed", background="#cce9ec")
-        self.editor.tag_configure("error", background="#ffdfd8")
-        scrollbar = ttk.Scrollbar(editor_frame, command=self.editor.yview)
-        self.editor.configure(yscrollcommand=scrollbar.set)
-        scrollbar.pack(side="right", fill="y")
-        self.editor.pack(side="left", fill="both", expand=True)
-        self.editor.bind("<<Modified>>", self._source_changed)
+        left.rowconfigure(4, weight=2)
+        ttk.Label(left, text="Программа", style="Section.TLabel").grid(row=0, sticky="w", pady=(0, 4))
+        self.editor = self._text_editor(left, 1, height=10, wrap="none")
+        data_panel = ttk.Frame(left, padding=(0, 9, 0, 0))
+        data_panel.grid(row=2, sticky="ew")
+        data_panel.columnconfigure(0, weight=1)
+        ttk.Label(data_panel, text="Начальные данные", style="Section.TLabel").grid(row=0, sticky="w")
+        ttk.Label(data_panel, text="Адрес или метка: слова через запятую", style="Note.TLabel").grid(
+            row=1, sticky="w", pady=(0, 4)
+        )
+        self.data_editor = self._text_editor(data_panel, 2, height=4, wrap="word")
 
         ttk.Label(left, text="Машинный листинг", style="Section.TLabel").grid(
-            row=2, sticky="w", pady=(9, 4)
+            row=3, sticky="w", pady=(9, 4)
         )
-        self.listing = self._tree(left, 3, ("Адрес", "Слово", "Инструкция / данные"), (58, 60, 240), 7)
+        self.listing = self._tree(left, 4, ("Адрес", "Слово", "Инструкция / данные"), (58, 60, 240), 5)
         self.listing.tag_configure("executed", background="#cce9ec")
         self.listing.tag_configure("written", background="#ffedc3")
         self.listing.bind("<<TreeviewSelect>>", self._show_listing_source)
@@ -148,6 +159,21 @@ class EmulatorWindow:
         self.status = ttk.Label(frame, style="Note.TLabel", padding=(0, 7, 0, 0), anchor="w")
         self.status.grid(row=3, sticky="ew")
 
+    def _text_editor(self, parent, row, height, wrap):
+        frame = ttk.Frame(parent)
+        frame.grid(row=row, sticky="nsew")
+        editor = tk.Text(frame, wrap=wrap, undo=True, width=41, height=height,
+                         background=SURFACE, foreground=INK, insertbackground=INK,
+                         font=(MONO, 10), padx=8, pady=5, relief="flat")
+        editor.tag_configure("executed", background="#cce9ec")
+        editor.tag_configure("error", background="#ffdfd8")
+        scrollbar = ttk.Scrollbar(frame, command=editor.yview)
+        editor.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        editor.pack(side="left", fill="both", expand=True)
+        editor.bind("<<Modified>>", self._source_changed)
+        return editor
+
     @staticmethod
     def _tree(parent, row, headings, widths, height):
         container = ttk.Frame(parent)
@@ -163,19 +189,24 @@ class EmulatorWindow:
         tree.pack(side="left", fill="both", expand=True)
         return tree
 
-    def _source(self):
-        return self.editor.get("1.0", "end-1c")
+    def _draft(self):
+        return self.editor.get("1.0", "end-1c"), self.data_editor.get("1.0", "end-1c")
 
-    def _source_changed(self, _event):
-        if self.editor.edit_modified():
-            self.editor.edit_modified(False)
-            if self._source() != self.loaded_source:
-                self.status.configure(text="Исходный текст изменён. Выполните сборку")
-                self._set_controls()
+    def _source_changed(self, event):
+        editor = event.widget
+        if not editor.edit_modified():
+            return
+        editor.edit_modified(False)
+        editor.tag_remove("error", "1.0", "end")
+        if self._draft() != self.loaded_draft:
+            self.status.configure(text="Исходный текст или данные изменены. Нажмите «Собрать»")
+        else:
+            self.status.configure(text="Текст и данные совпадают с загруженным образом")
+        self._set_controls()
 
     def _set_controls(self):
         active = self.scheduled is not None
-        current = self.machine is not None and self._source() == self.loaded_source
+        current = self.machine is not None and self._draft() == self.loaded_draft
         ready = current and not self.machine.state.halted
         self.step_button.configure(state="normal" if ready and not active else "disabled")
         self.run_button.configure(state="normal" if active or ready else "disabled",
@@ -184,29 +215,39 @@ class EmulatorWindow:
         self.build_button.configure(state="disabled" if active else "normal")
         self.example_button.configure(state="disabled" if active else "normal")
         self.example.configure(state="disabled" if active else "readonly")
+        self.speed.configure(state="disabled" if active else "readonly")
+        self.limit.configure(state="disabled" if active else "normal")
         self.editor.configure(state="disabled" if active else "normal")
+        self.data_editor.configure(state="disabled" if active else "normal")
 
     def _load_example(self):
-        self.editor.delete("1.0", "end")
-        self.editor.insert("1.0", example_source(self.example.get()).rstrip())
-        self.editor.edit_reset()
+        source, data = example_draft(self.example.get())
+        for editor, text in ((self.editor, source), (self.data_editor, data)):
+            editor.delete("1.0", "end")
+            editor.insert("1.0", text)
+            editor.edit_reset()
         self._build()
 
     def _build(self):
-        source = self._source()
-        self.editor.tag_remove("error", "1.0", "end")
-        self.editor.tag_remove("executed", "1.0", "end")
+        source, data = self._draft()
+        for editor in (self.editor, self.data_editor):
+            editor.edit_modified(False)
+            editor.tag_remove("error", "1.0", "end")
+            editor.tag_remove("executed", "1.0", "end")
         try:
-            image = assemble(source)
+            image = assemble(source, initial_data=data)
         except AssemblyError as exc:
-            self.status.configure(text=str(exc))
+            in_data = isinstance(exc, InitialDataError)
+            prefix = "Начальные данные. " if in_data else ""
+            self.status.configure(text=f"{prefix}{exc}")
             if exc.line:
-                self.editor.tag_add("error", f"{exc.line}.0", f"{exc.line}.end")
-                self.editor.see(f"{exc.line}.0")
+                editor = self.data_editor if in_data else self.editor
+                editor.tag_add("error", f"{exc.line}.0", f"{exc.line}.end")
+                editor.see(f"{exc.line}.0")
             self._set_controls()
             return
         self.machine = Machine(image)
-        self.loaded_source = source
+        self.loaded_draft = (source, data)
         self._fill_tables()
         self._refresh(f"Готово к запуску · вход {image.entry:03X} · загружено слов: {len(image.listing)}")
 
@@ -215,6 +256,7 @@ class EmulatorWindow:
         self.listing.delete(*self.listing.get_children())
         self.memory.delete(*self.memory.get_children())
         self.stack.delete(*self.stack.get_children())
+        self.listing_rows = {row.address: row for row in image.listing}
         for row in image.listing:
             self.listing.insert("", "end", iid=str(row.address),
                                 values=(f"{row.address:03X}", f"{row.word:04X}", row.source))
@@ -225,7 +267,7 @@ class EmulatorWindow:
             self.memory.insert("", "end", iid=str(address),
                                values=(f"{address:03X}", f"{word:04X}", word, ", ".join(labels.get(address, ()))))
         self.last_changed = None
-        self._seek_memory()
+        self._seek_memory(report=False)
         self.listing.see(str(image.entry))
 
     def _reset(self):
@@ -235,13 +277,14 @@ class EmulatorWindow:
 
     def _show_listing_source(self, _event):
         chosen = self.listing.selection()
-        if chosen and self._source() == self.loaded_source:
+        if chosen and self._draft() == self.loaded_draft:
             address = int(chosen[0])
-            row = next((row for row in self.machine.image.listing if row.address == address), None)
+            row = self.listing_rows.get(address)
             if row:
-                self.editor.see(f"{row.line}.0")
+                editor = self.data_editor if row.from_initial_data else self.editor
+                editor.see(f"{row.line}.0")
 
-    def _seek_memory(self, _event=None):
+    def _seek_memory(self, _event=None, *, report=True):
         try:
             addr = int(self.address.get().strip(), 16)
         except ValueError:
@@ -253,6 +296,8 @@ class EmulatorWindow:
             return
         self.memory.selection_set(item)
         self.memory.see(item)
+        if report:
+            self.status.configure(text=f"Выбрана ячейка ОЗУ {addr:03X}")
 
     def _manual_step(self):
         try:
@@ -273,10 +318,18 @@ class EmulatorWindow:
             values = list(self.memory.item(item, "values"))
             values[1:3] = [f"{write.value:04X}", write.value]
             self.memory.item(item, values=values, tags=("written",))
-            if self.listing.exists(item):
-                values = list(self.listing.item(item, "values"))
-                values[1] = f"{write.value:04X}"
-                self.listing.item(item, values=values, tags=("written",))
+            row = self.listing_rows.get(write.address)
+            if row:
+                source = row.source
+                if write.value != row.word:
+                    source = f".word 0x{write.value:04X}"
+                    if row.is_instruction:
+                        try:
+                            source = Instruction.decode(write.value).assembly()
+                        except ValueError:
+                            source = "Недопустимая инструкция"
+                self.listing.item(item, values=(f"{write.address:03X}", f"{write.value:04X}", source),
+                                  tags=("written",))
             self.last_changed = write.address
 
     def _toggle_run(self):
@@ -285,25 +338,36 @@ class EmulatorWindow:
             self.scheduled = None
             self._refresh("Выполнение приостановлено")
             return
-        self.remaining = 10_000
+        try:
+            limit = int(self.limit.get())
+            if not 1 <= limit <= MAX_RUN_LIMIT:
+                raise ValueError
+        except ValueError:
+            self.status.configure(text="Лимит команд должен быть целым числом от 1 до 1 000 000")
+            self.limit.focus_set()
+            return
+        self.run_start_step = self.machine.state.steps
+        self.run_limit = limit
+        self.run_batch_size, self.run_delay = RUN_SPEEDS[self.speed.get()]
         self.scheduled = self.root.after(1, self._batch)
         self._set_controls()
 
     def _batch(self):
         self.scheduled = None
         try:
-            for _ in range(10):
-                if self.machine.state.halted or self.remaining == 0:
+            limit_step = self.run_start_step + self.run_limit
+            batch_size = min(self.run_batch_size, limit_step - self.machine.state.steps)
+            for _ in range(batch_size):
+                if self.machine.state.halted:
                     break
                 self._apply_step()
-                self.remaining -= 1
             if self.machine.state.halted:
                 status = "Процессор остановлен командой HALT"
-            elif self.remaining == 0:
-                status = "Достигнут предел прогона 10000 команд"
+            elif self.machine.state.steps >= limit_step:
+                status = f"Достигнут лимит запуска: {self.run_limit} команд"
             else:
                 status = "Выполняется"
-                self.scheduled = self.root.after(25, self._batch)
+                self.scheduled = self.root.after(self.run_delay, self._batch)
             self._refresh(status)
         except MachineError as exc:
             self._refresh(str(exc))
@@ -313,7 +377,8 @@ class EmulatorWindow:
         step = self.machine.last_step
         self.registers.configure(text=f"PC {state.pc:03X}    SP {state.sp:02} / {STACK_SIZE}    "
                                       f"CNT {state.counter:05}    C {int(state.carry)}    Z {int(state.zero)}")
-        self.editor.tag_remove("executed", "1.0", "end")
+        for editor in (self.editor, self.data_editor):
+            editor.tag_remove("executed", "1.0", "end")
         for item in self.listing.tag_has("executed"):
             self.listing.item(item, tags=("written",) if item == str(self.last_changed) else ())
         if step:
@@ -328,12 +393,13 @@ class EmulatorWindow:
                 f" · C {int(state.carry)} · Z {int(state.zero)}"
             )
             item = str(pc)
-            if self.listing.exists(item):
+            row = self.listing_rows.get(pc)
+            if row:
                 self.listing.item(item, tags=("executed",))
                 self.listing.see(item)
-                row = next(row for row in self.machine.image.listing if row.address == pc)
-                self.editor.tag_add("executed", f"{row.line}.0", f"{row.line}.end")
-                self.editor.see(f"{row.line}.0")
+                editor = self.data_editor if row.from_initial_data else self.editor
+                editor.tag_add("executed", f"{row.line}.0", f"{row.line}.end")
+                editor.see(f"{row.line}.0")
         else:
             instruction = Instruction.decode(self.machine.memory[state.pc])
             self.last_instruction.configure(text=f"Первая команда [{state.pc:03X}]: {instruction.assembly()}")
@@ -349,11 +415,12 @@ class EmulatorWindow:
             self.stack.insert("", "end", values=(f"{index} · верх" if top else index, f"{word:04X}", word), tags=tags)
         status_addr = self.machine.image.symbols.get("STATUS")
         _addresses, words = result_words(self.machine)
-        if words and state.halted and (status_addr is None or self.machine.memory[status_addr] == 0):
+        status_word = self.machine.memory[status_addr] if status_addr is not None else 0
+        if words and state.halted and status_word == 0:
             self.result.configure(text=f"Результат  {combine_words(words):,}".replace(",", " ") +
                                        f"  ·  {' '.join(f'{word:04X}' for word in words)} HEX")
-        elif state.halted and status_addr is not None and self.machine.memory[status_addr]:
-            self.result.configure(text=f"Некорректная длина массива · STATUS {self.machine.memory[status_addr]}")
+        elif state.halted and status_word:
+            self.result.configure(text=f"Статус программы · STATUS {status_word}")
         else:
             self.result.configure(text=f"Выполнено команд  {state.steps}")
         self.status.configure(text=status)

@@ -2,7 +2,7 @@ import random
 import re
 import unittest
 
-from stackcpu.assembler import AssemblyError, assemble
+from stackcpu.assembler import AssemblyError, InitialDataError, assemble
 from stackcpu.cpu import Machine, MachineError
 from stackcpu.examples import combine_words, example_source, result_words
 from stackcpu.isa import Instruction, MEMORY_SIZE, Op, STACK_SIZE
@@ -34,6 +34,21 @@ class AssemblerTests(unittest.TestCase):
                 instruction = Instruction(op, 0x7FF if op.has_operand else 0)
                 self.assertEqual(Instruction.decode(instruction.encode()), instruction)
 
+    def test_initial_data_uses_labels_and_addresses(self):
+        source = "PUSH DATA\nLOAD\nHALT\n.org 256\nDATA:"
+        image = assemble(source, initial_data="DATA: 0xFFFF, 0b10 # массив\n0x7FF: 42")
+        self.assertEqual(Machine(image).run().stack, (65535,))
+        self.assertEqual(image.words[256:258], (65535, 2))
+        self.assertEqual(image.words[0x7FF], 42)
+        self.assertEqual([row.line for row in image.listing if row.from_initial_data], [1, 1, 2])
+
+    def test_initial_data_reports_overlap_and_invalid_values(self):
+        source = "HALT\n.org 0x200\n.word 0"
+        for line in ("0: 42", "0x200: 0", "0x100: 42", "0x7FF: 1, 2", "0x101: 65536", "missing: 0", "0x101: 1,"):
+            with self.subTest(line=line), self.assertRaises(InitialDataError) as error:
+                assemble(source, initial_data=f"0x100: 10\n{line}")
+            self.assertEqual(error.exception.line, 2)
+
     def test_invalid_source_line(self):
         cases = [
             ("HALT\nPUSH lost", 2),
@@ -42,6 +57,8 @@ class AssemblerTests(unittest.TestCase):
             ("X: HALT\nx: HALT", 2),
             ("HALT\n.org 0\n.word 3", 3),
             ("HALT\n.org 2047\n.word 1,2", 3),
+            ("HALT\nDATA: .org 0x100\n.word 1", 2),
+            ("HALT\n.org " + "9" * 4301, 2),
             ("HALT\n.word 65536", 2),
             ("HALT\n.word -1", 2),
             ("HALT\n.word 1,", 2),

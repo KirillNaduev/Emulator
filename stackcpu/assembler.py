@@ -16,6 +16,10 @@ class AssemblyError(ValueError):
         super().__init__(f"Строка {number}: {message}" if number else message)
 
 
+class InitialDataError(AssemblyError):
+    pass
+
+
 @dataclass(frozen=True)
 class ListingRow:
     address: int
@@ -23,6 +27,7 @@ class ListingRow:
     line: int
     source: str
     is_instruction: bool
+    from_initial_data: bool = False
 
 
 @dataclass(frozen=True)
@@ -64,16 +69,28 @@ def _value(text: str, symbols: dict[str, int]) -> int:
     return value
 
 
+def _word(text: str, symbols: dict[str, int]) -> int:
+    value = _value(text, symbols)
+    if not 0 <= value <= WORD_MASK:
+        raise ValueError(f"Слово данных должно быть в диапазоне 0…{WORD_MASK}")
+    return value
+
+
+def _without_comment(line: str) -> str:
+    return re.split("[;#]", line, maxsplit=1)[0].strip()
+
+
 def _scan(source: str) -> tuple[list[SourceRow], dict[str, int]]:
     rows: list[SourceRow] = []
     symbols: dict[str, int] = {}
     address = 0
     occupied: set[int] = set()
     for number, original in enumerate(source.splitlines(), start=1):
-        line = re.split("[;#]", original, maxsplit=1)[0].strip()
+        line = _without_comment(original)
         if not line:
             continue
-        if ":" in line:
+        has_label = ":" in line
+        if has_label:
             name, line = (part.strip() for part in line.split(":", 1))
             if not NAME.fullmatch(name):
                 raise AssemblyError(number, f"Недопустимая метка «{name}»")
@@ -88,9 +105,14 @@ def _scan(source: str) -> tuple[list[SourceRow], dict[str, int]]:
         command = parts[0].upper()
         operand = parts[1] if len(parts) == 2 else ""
         if command == ".ORG":
+            if has_label:
+                raise AssemblyError(number, "Укажите метку на следующей строке после .org")
             if not re.fullmatch(NUMBER, operand):
                 raise AssemblyError(number, ".org требует числового адреса")
-            address = _literal(operand)
+            try:
+                address = _literal(operand)
+            except ValueError as exc:
+                raise AssemblyError(number, ".org указывает за границу ОЗУ") from exc
             if not 0 <= address < MEMORY_SIZE:
                 raise AssemblyError(number, ".org указывает за границу ОЗУ")
             continue
@@ -118,7 +140,32 @@ def _scan(source: str) -> tuple[list[SourceRow], dict[str, int]]:
     return rows, symbols
 
 
-def assemble(source: str) -> Image:
+def _initial_data_rows(text: str, symbols: dict[str, int], occupied: set[int]) -> list[ListingRow]:
+    rows = []
+    for number, original in enumerate(text.splitlines(), start=1):
+        line = _without_comment(original)
+        if not line:
+            continue
+        location, separator, values = line.partition(":")
+        operands = [operand.strip() for operand in values.split(",")]
+        try:
+            if not separator or not all(operands):
+                raise ValueError("Укажите адрес или метку и значения через запятую, например 0x100: 3, 5, 8")
+            start = _value(location.strip(), symbols)
+            if start < 0 or start + len(operands) > MEMORY_SIZE:
+                raise ValueError("Начальные данные выходят за границу ОЗУ")
+            for address, operand in enumerate(operands, start=start):
+                if address in occupied:
+                    raise ValueError(f"Ячейка ОЗУ {address:03X} уже занята кодом или данными")
+                word = _word(operand, symbols)
+                occupied.add(address)
+                rows.append(ListingRow(address, word, number, f".word {operand}", False, from_initial_data=True))
+        except ValueError as exc:
+            raise InitialDataError(number, str(exc)) from exc
+    return rows
+
+
+def assemble(source: str, *, initial_data: str = "") -> Image:
     rows, symbols = _scan(source)
     memory = [0] * MEMORY_SIZE
     listing: list[ListingRow] = []
@@ -126,9 +173,7 @@ def assemble(source: str) -> Image:
         try:
             if row.command == ".WORD":
                 for index, operand in enumerate(row.operands):
-                    word = _value(operand, symbols)
-                    if not 0 <= word <= WORD_MASK:
-                        raise ValueError(f"Слово данных должно быть в диапазоне 0…{WORD_MASK}")
+                    word = _word(operand, symbols)
                     address = row.address + index
                     memory[address] = word
                     listing.append(ListingRow(address, word, row.line, f".word {operand}", False))
@@ -142,4 +187,9 @@ def assemble(source: str) -> Image:
     entry = next((row.address for row in listing if row.is_instruction), None)
     if entry is None:
         raise AssemblyError(0, "В исходном тексте нет инструкций")
+    if initial_data:
+        occupied = {row.address for row in listing}
+        for row in _initial_data_rows(initial_data, symbols, occupied):
+            memory[row.address] = row.word
+            listing.append(row)
     return Image(tuple(memory), entry, symbols, tuple(sorted(listing, key=lambda row: row.address)))
